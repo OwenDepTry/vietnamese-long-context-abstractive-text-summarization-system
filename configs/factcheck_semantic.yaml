@@ -1,0 +1,31 @@
+# =============================================================================
+# Lớp kiểm tra sự thật thứ hai (vnsum.semantic_check): NER cho từ viết hoa đầu câu + NLI cấp câu.
+# TẮT MẶC ĐỊNH (ner.enabled / nli.enabled = false) -> vnsum.factcheck chạy giống hệt chỉ có lớp đối chiếu chuỗi.
+#
+# Đo / chọn ngưỡng (không sinh lại, đọc dự đoán đã có; tải 2 model ~1.1 GB tổng từ Hugging Face Hub):
+#   python scripts/factcheck_report.py --config configs/eval.yaml --results_dir results/main \
+#       --semantic configs/factcheck_semantic.yaml --out results/factcheck_semantic
+# Script bật cả hai lớp để ĐO (bất kể enabled), chọn nli.threshold trên results/long_v2/human_eval rồi kiểm chứng
+# độc lập trên 800 mục judge của results/main. Chép ngưỡng đã chọn vào nli.threshold bên dưới trước khi bật.
+# =============================================================================
+
+ner:
+  enabled: false
+  # ELECTRA tiếng Việt, VLSP 2018 (PER/ORG/LOC/MISC), 532 MB. Đã kiểm tra trên Hub 2026-12-14.
+  model: NlpHUST/ner-vietnamese-electra-base
+  revision: 0292941f879af923edf4acf5b082b41f7492b352
+  labels: [PER, ORG, LOC]      # chỉ đánh dấu khi NER nói từ đầu câu thuộc một trong các nhãn này
+  device: -1                   # -1 = CPU; 0 = GPU đầu tiên
+  batch_size: 16
+
+nli:
+  enabled: false
+  # mDeBERTa-v3-base, XNLI + multilingual-nli (có tiếng Việt), 558 MB. Đã kiểm tra trên Hub 2026-12-14.
+  model: MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7
+  revision: b5113eb38ab63efdd7f280f8c144ea8b13f978ce
+  top_k: 3                     # số câu gốc (BM25, truy vấn = câu tóm tắt) ghép làm premise
+  # P(contradiction) ≥ ngưỡng -> đánh dấu. null = chưa chọn: bật nli mà để null thì báo lỗi.
+  threshold: null
+  max_length: 512
+  device: cpu                  # cpu | cuda
+  batch_size: 16

@@ -12,6 +12,10 @@ Quy tắc (ưu tiên độ chính xác: đánh dấu nhầm thì có thể làm 
 * Chuỗi từ viết hoa liên tiếp (tên riêng): bỏ từ đầu câu (tiếng Việt viết hoa đầu câu), rồi phải tách được thành
   các cụm có trong văn bản gốc; cụm một từ phải xuất hiện VIẾT HOA trong văn bản gốc ("Mỹ Donald Trump" = "Mỹ" +
   "Donald Trump" là hợp lệ; "Nguyễn Văn Phượng" khi bài chỉ có "Trần Đức Phượng" thì không).
+
+Lớp thứ hai (TÙY CHỌN, tắt mặc định): NER cho từ viết hoa đầu câu và NLI cấp câu (``vnsum.semantic_check``), chạy
+SAU lớp này trên các câu lớp này chưa đánh dấu. Bật bằng cách truyền ``semantic=`` (``load_semantic_checker`` đọc
+config, ``configs/factcheck_semantic.yaml``); ``semantic=None`` cho kết quả giống hệt trước.
 """
 
 from __future__ import annotations
@@ -19,7 +23,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
+from typing import TYPE_CHECKING, Callable, Sequence
+
+if TYPE_CHECKING:
+    from vnsum.semantic_check import SemanticChecker
 
 _NUMBER_RE = re.compile(r"\d+(?:[.,/:\-]\d+)*")
 _THOUSANDS_RE = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
@@ -193,10 +200,14 @@ class FactCheck:
 
 
 def check_summary(summary: str, source: str | SourceIndex, splitter: Callable[[str], list[str]], *,
-                  check_initial: bool = False) -> FactCheck:
+                  check_initial: bool = False, semantic: SemanticChecker | None = None) -> FactCheck:
+    """``semantic``: lớp thứ hai (NER đầu câu / NLI), chỉ chạy trên câu lớp chuỗi chưa đánh dấu. None = tắt."""
     src = source if isinstance(source, SourceIndex) else SourceIndex(source)
     sents = [s for s in splitter(_ARTIFACT_RE.sub(".", _nfc(summary))) if s.strip()]
-    return FactCheck(sents, [unsupported_items(s, src, check_initial=check_initial) for s in sents])
+    unsupported = [unsupported_items(s, src, check_initial=check_initial) for s in sents]
+    if semantic is not None:
+        unsupported = semantic.extend(sents, src, unsupported)
+    return FactCheck(sents, unsupported)
 
 
 @dataclass
@@ -212,9 +223,12 @@ class DropResult:
         return list(self.sentences) == list(other) if isinstance(other, list) else NotImplemented
 
 
-def drop_unsupported(sentences: Sequence[str], source: str | SourceIndex) -> DropResult:
+def drop_unsupported(sentences: Sequence[str], source: str | SourceIndex, *,
+                     semantic: SemanticChecker | None = None) -> DropResult:
     """Bỏ câu có số / tên không có căn cứ. Nếu MỌI câu đều bị đánh dấu thì giữ nguyên (không trả bản tóm tắt
-    rỗng) và đặt ``all_flagged`` để nơi gọi báo rõ là bản tóm tắt không qua được kiểm tra."""
+    rỗng) và đặt ``all_flagged`` để nơi gọi báo rõ là bản tóm tắt không qua được kiểm tra.
+
+    ``semantic``: lớp thứ hai tùy chọn (``vnsum.semantic_check``), chạy sau lớp chuỗi; None = như trước."""
     src = source if isinstance(source, SourceIndex) else SourceIndex(source)
     # Câu bị bộ tách câu cắt ở "48. 000" (lỗi giải mã của ViT5): kiểm tra và giữ / bỏ cả nhóm như một câu.
     groups: list[list[str]] = []
@@ -223,7 +237,11 @@ def drop_unsupported(sentences: Sequence[str], source: str | SourceIndex) -> Dro
             groups[-1].append(sent)
         else:
             groups.append([sent])
-    kept = [s for g in groups if not unsupported_items(" ".join(g), src) for s in g]
+    joined = [" ".join(g) for g in groups]
+    flags = [unsupported_items(j, src) for j in joined]
+    if semantic is not None:
+        flags = semantic.extend(joined, src, flags)
+    kept = [s for g, f in zip(groups, flags) if not f for s in g]
     if kept:
         return DropResult(kept, len(sentences) - len(kept), False)
     return DropResult(list(sentences), 0, bool(sentences))
